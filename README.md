@@ -19,6 +19,12 @@ static files on Cloudflare R2, at `happyroads.data.tumeechu.com/v1/`.
   `python -m pytest` runs the tests. Uploading needs a `.env` holding the R2 credentials, which is
   never committed.
 
+The monthly run installs exactly what `requirements.lock` names, checked by hash. To move to newer
+packages, give a date at least a week back, so that a bad release has had time to be noticed, then
+run the tests and one small country by hand:
+
+    uv pip compile pyproject.toml --generate-hashes --universal --python-version 3.12 --upgrade --exclude-newer <date> -o requirements.lock
+
 After a run, `python tools/report.py <run id>` lists the countries worth a look: failed, one
 region, or places lost.
 
