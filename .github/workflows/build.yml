@@ -54,7 +54,9 @@ jobs:
       # One country failing must not stop the others; it keeps last month's
       # data, which the index job sees to.
       fail-fast: false
-      max-parallel: 20
+      # Every job downloads from Geofabrik, a free service, and the run with
+      # twenty at once was turned away (2026-12-04).
+      max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
