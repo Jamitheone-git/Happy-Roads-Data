@@ -8,7 +8,9 @@ static files on Cloudflare R2, at `happyroads.data.tumeechu.com/v1/`.
 ## Running it
 
 - **Every month**, `.github/workflows/build.yml` builds every country Geofabrik offers, one job
-  each, and publishes the index last. A country that fails keeps last month's data.
+  each, and publishes the index last. A country that fails is tried twice more, on other machines,
+  because Geofabrik refuses some of GitHub's. One that never succeeds keeps last month's data, and
+  the run ends red and names it.
 - **By hand**, from the repository's Actions tab, choose *Build place data* and then *Run workflow*.
   The *countries* field takes ISO codes (`gr,cy,at`); leave it empty for every country.
 - **One country locally**, with Python 3.13:
@@ -36,6 +38,9 @@ region, or places lost.
   has none.
 - `geofabrik.toml` lists the countries built from their subdivisions' files (the United States),
   and settles the codes Geofabrik gives more than one extract.
+- `geofabrik-index.json` is a copy of Geofabrik's list of files, used only when the run cannot
+  reach the real one. Refresh it now and then:
+  `curl -fL https://download.geofabrik.de/index-v1-nogeom.json -o geofabrik-index.json`
 
 ## Data licence
 

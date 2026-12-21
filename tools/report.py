@@ -34,8 +34,14 @@ def _jobs(run):
 
 def main(run):
     jobs = [j for j in _jobs(run) if j['name'].startswith('build')]
-    failed = sorted(j['name'].split('(')[1].split(',')[0] for j in jobs
-                    if j['conclusion'] != 'success')
+    # A country may be tried in up to three rounds, and failed only if none of
+    # them built it. A round nobody needed is one skipped job with no country.
+    tried = {}
+    for job in jobs:
+        if '(' in job['name']:
+            country = job['name'].split('(')[1].split(',')[0]
+            tried[country] = tried.get(country, False) or job['conclusion'] == 'success'
+    failed = sorted(country for country, built in tried.items() if not built)
 
     # Every job carries one notice about the runner image; more than one is a
     # warning of our own, which only the drop check writes.
@@ -63,7 +69,7 @@ def main(run):
         elif len(regions) > 150:
             many.append(f"{country['id']} ({len(regions)})")
 
-    print(f"{len(index['countries'])} countries published, {len(jobs)} built this run")
+    print(f"{len(index['countries'])} countries published, {len(tried) - len(failed)} built this run")
     print(f"failed ({len(failed)}): {', '.join(failed) or '-'}")
     print(f"one region ({len(one)}): {', '.join(one) or '-'}")
     print(f"over 150 regions ({len(many)}): {', '.join(many) or '-'}")

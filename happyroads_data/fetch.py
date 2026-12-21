@@ -16,7 +16,12 @@ from pathlib import Path
 # gives up waits a month for its next chance.
 _WAITS = (10, 30, 60, 120, 300, 600)
 
-_CANNOT_RESUME = 33  # curl's exit code for a server that ignores ranges
+# How many times a machine that has never been let in asks before it gives up.
+_KNOCKS = 3
+
+# curl's exit codes: no address found, connection refused, no answer in time.
+_NO_CONNECTION = (6, 7, 28)
+_CANNOT_RESUME = 33  # the server ignores ranges
 
 
 class DownloadFailed(Exception):
@@ -37,41 +42,57 @@ def _curl(url, path):
     return done.returncode, status, reached
 
 
-def download_file(url, path, waits=_WAITS, sleep=time.sleep):
-    """[url] into [path], asked for again however it fails.
+class Downloader:
+    """A url into a path, asked for again however it fails.
 
     Not left to `curl --retry`, which passes over a refused connection, a 403
-    and a file cut off part way. On 2026-12-04 those cost twenty-one countries
-    their month.
+    and a file cut off part way. On 2026-12-04 twenty-one countries lost their
+    month to failures it did not ask about again.
 
-    Geofabrik's "-latest" address leads to a file with its day in the name.
-    What has arrived is only added to from that dated address, because
-    "-latest" may lead to another day's file by the next attempt, and two
-    halves of different days would join into one broken file."""
-    source = url
-    for wait in (*waits, None):
-        if source == url:
-            path.unlink(missing_ok=True)
-        code, status, reached = _curl(source, path)
-        if code == 0:
-            return
+    One serves all of a job's files, because it remembers whether this machine
+    was ever let in. GitHub's machines share their addresses with everybody,
+    and one that is never let in is not let in nineteen minutes later either
+    (2026-12-21). It gives up early, and the workflow's next round asks from
+    another machine."""
 
-        if status == '404' and reached == url:
-            raise DownloadFailed(f'{url}: 404, no such file')
-        if status in ('404', '416') or code == _CANNOT_RESUME:
-            # The dated file is gone, or cannot be gone on with.
-            source = url
-        else:
-            source = reached or source
+    def __init__(self, waits=_WAITS, sleep=time.sleep):
+        self._waits = waits
+        self._sleep = sleep
+        self._let_in = False
 
-        problem = f'{url}: curl exit {code}, HTTP {status}'
-        if wait is None:
-            raise DownloadFailed(f'{problem}, after {len(waits) + 1} attempts')
-        print(f'{problem}; trying again in {wait} s', flush=True)
-        sleep(wait)
+    def __call__(self, url, path):
+        """Geofabrik's "-latest" address leads to a file with its day in the
+        name. What has arrived is only added to from that dated address,
+        because "-latest" may lead to another day's file by the next attempt,
+        and two halves of different days would join into one broken file."""
+        source = url
+        for attempt, wait in enumerate((*self._waits, None), start=1):
+            if source == url:
+                path.unlink(missing_ok=True)
+            code, status, reached = _curl(source, path)
+            if code not in _NO_CONNECTION or status != '000':
+                self._let_in = True
+            if code == 0:
+                return
+
+            if status == '404' and reached == url:
+                raise DownloadFailed(f'{url}: 404, no such file')
+            if status in ('404', '416') or code == _CANNOT_RESUME:
+                # The dated file is gone, or cannot be gone on with.
+                source = url
+            else:
+                source = reached or source
+
+            problem = f'{url}: curl exit {code}, HTTP {status}'
+            shut_out = not self._let_in and attempt == _KNOCKS
+            if wait is None or shut_out:
+                raise DownloadFailed(f'{problem}, after {attempt} attempts')
+            print(f'{problem}; trying again in {wait} s', flush=True)
+            self._sleep(wait)
 
 
-def fetch(entry, folder, download=download_file):
+def fetch(entry, folder, download=None):
+    download = download or Downloader()
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
 

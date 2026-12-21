@@ -13,6 +13,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 _INDEX_URL = 'https://download.geofabrik.de/index-v1-nogeom.json'
+_KEPT_INDEX = _ROOT / 'geofabrik-index.json'
 
 
 def countries(index, settings, only=None):
@@ -75,6 +76,19 @@ def _extract_for(code, claimants, settled):
     return best[0]
 
 
+def _fetch_index():
+    """Geofabrik's index, or the copy kept here when this machine cannot reach
+    it: every country waits on this one request, and Geofabrik refuses some of
+    GitHub's machines. The copy lacks only what Geofabrik added since."""
+    try:
+        with urllib.request.urlopen(_INDEX_URL, timeout=60) as response:
+            return json.load(response)
+    except OSError as error:
+        print(f'::warning::planned from the kept copy of the index: {error}',
+              file=sys.stderr)
+        return json.loads(_KEPT_INDEX.read_text(encoding='utf-8'))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--index', help='a saved copy of the index; fetched when absent')
@@ -85,8 +99,7 @@ def main(argv=None):
     if args.index:
         index = json.loads(Path(args.index).read_text(encoding='utf-8'))
     else:
-        with urllib.request.urlopen(_INDEX_URL, timeout=60) as response:
-            index = json.load(response)
+        index = _fetch_index()
 
     settings = tomllib.loads(Path(args.settings).read_text(encoding='utf-8'))
     only = {code.strip().lower() for code in args.only.split(',') if code.strip()} or None

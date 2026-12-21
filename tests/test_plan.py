@@ -1,4 +1,5 @@
 import json
+import urllib.error
 from pathlib import Path
 
 from happyroads_data.plan import countries, main
@@ -64,3 +65,16 @@ def test_an_ordinary_country_brings_its_outline_and_name():
     gr = next(c for c in countries(INDEX, SETTINGS) if c['country'] == 'gr')
     assert gr['outlines'] == ['https://download.geofabrik.de/europe/greece.poly']
     assert gr['name'] == 'Greece'
+
+
+def test_a_machine_geofabrik_turns_away_plans_from_the_kept_copy(monkeypatch, capsys):
+    # One refused connection here would otherwise cost every country its month.
+    def refused(url, timeout):
+        raise urllib.error.URLError(ConnectionRefusedError())
+    monkeypatch.setattr('urllib.request.urlopen', refused)
+
+    main(['--only', 'gr'])
+
+    out, err = capsys.readouterr()
+    assert [c['country'] for c in json.loads(out.removeprefix('matrix='))] == ['gr']
+    assert '::warning::' in err
