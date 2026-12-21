@@ -46,10 +46,16 @@ jobs:
           ONLY: ${{ inputs.countries }}
         run: python -m happyroads_data.plan --only "$ONLY" >> "$GITHUB_OUTPUT"
 
+  # Three rounds, because a job always gets a machine of its own and Geofabrik
+  # refuses some of GitHub's: 'left' and 'left-again' name the countries no job
+  # has finished, and the next round tries those from other machines.
   build:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    # A country that fails here may still be built in a later round. What none
+    # of them built is what fails the run, in the index job's last step.
+    continue-on-error: true
     strategy:
       # One country failing must not stop the others; it keeps last month's
       # data, which the index job sees to.
@@ -59,7 +65,7 @@ jobs:
       max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -104,8 +110,64 @@ jobs:
           path: out/v1/index.json
           retention-days: 7
 
-  index:
+  left:
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.left.outputs.matrix }}
+    steps: &left-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: entry-*
+          path: entries
+      - id: left
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: python -m happyroads_data.left --entries entries >> "$GITHUB_OUTPUT"
+
+  build-again:
+    needs: [plan, left]
+    if: ${{ !cancelled() && needs.left.result == 'success' && needs.left.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.left.outputs.matrix) }}
+    steps: *build-steps
+
+  left-again:
+    needs: [plan, left, build-again]
+    if: ${{ !cancelled() && needs.left.result == 'success' && needs.left.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.left.outputs.matrix }}
+    steps: *left-steps
+
+  build-last:
+    needs: [plan, left-again]
+    if: ${{ !cancelled() && needs.left-again.result == 'success' && needs.left-again.outputs.matrix != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.left-again.outputs.matrix) }}
+    steps: *build-steps
+
+  index:
+    needs: [plan, build, build-again, build-last]
     # Whatever succeeded is published, even when some countries failed.
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
@@ -131,3 +193,10 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: python -m happyroads_data.upload --out out --index
+
+      # After the index is up, so a country missing from this month never
+      # holds back the others, but the run is red and says which.
+      - name: Name the countries no round built
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: python -m happyroads_data.left --entries entries --check

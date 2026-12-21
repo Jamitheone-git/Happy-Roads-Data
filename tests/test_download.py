@@ -2,12 +2,14 @@
 Geofabrik's did on 2026-12-04: sixteen countries refused within a second and
 five cut off part way, none of which `curl --retry` tries again."""
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from happyroads_data.fetch import DownloadFailed, download_file
+from happyroads_data import fetch
+from happyroads_data.fetch import DownloadFailed, Downloader
 
 LATEST = '/x-latest.osm.pbf'
 MONDAY = bytes(range(256)) * 40
@@ -89,7 +91,7 @@ def geofabrik():
 def download(geofabrik, tmp_path, waits=(1, 2, 3)):
     slept = []
     path = tmp_path / 'x.osm.pbf'
-    download_file(geofabrik.url + LATEST, path, waits=waits, sleep=slept.append)
+    Downloader(waits=waits, sleep=slept.append)(geofabrik.url + LATEST, path)
     return path.read_bytes(), slept
 
 
@@ -157,3 +159,32 @@ def test_a_server_that_never_answers_fails_the_job_and_names_the_file(geofabrik,
     with pytest.raises(DownloadFailed, match='x-latest.osm.pbf'):
         download(geofabrik, tmp_path, waits=(1, 2))
     assert len(geofabrik.asked) == 3
+
+
+def test_a_machine_that_is_not_let_in_gives_up_early(tmp_path):
+    # On 2026-12-21 two machines were refused every connection for nineteen
+    # minutes while the others downloaded. Only another machine helps there.
+    with socket.socket() as closed:
+        closed.bind(('127.0.0.1', 0))
+        port = closed.getsockname()[1]
+    slept = []
+
+    with pytest.raises(DownloadFailed, match='curl exit 7'):
+        Downloader(waits=(1, 2, 3, 4, 5, 6), sleep=slept.append)(
+            f'http://127.0.0.1:{port}{LATEST}', tmp_path / 'x.osm.pbf')
+    assert slept == [1, 2]
+
+
+def test_a_machine_that_was_let_in_before_waits_the_server_out(monkeypatch, tmp_path):
+    # Thirty files into the United States a refusal is the server's trouble,
+    # and giving up would throw the thirty away.
+    answers = [(0, '200', 'https://x/a')] + [(7, '000', 'https://x/b')] * 5 + [
+        (0, '200', 'https://x/b')]
+    monkeypatch.setattr(fetch, '_curl', lambda url, path: answers.pop(0))
+    slept = []
+    download = Downloader(waits=(1, 2, 3, 4, 5, 6), sleep=slept.append)
+
+    download('https://x/a', tmp_path / 'a')
+    download('https://x/b', tmp_path / 'b')
+
+    assert slept == [1, 2, 3, 4, 5]
